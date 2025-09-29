@@ -1,0 +1,877 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Shrink Quiz</title>
+    <!-- Load Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Montserrat:wght@700;900&display=swap');
+        body { font-family: 'Montserrat', sans-serif; background-color: #f3f4f6; }
+        .kahoot-card {
+            background-color: #ffffff;
+            box-shadow: 0 10px 15px -3px rgba(0, 0, 0, 0.1), 0 4px 6px -2px rgba(0, 0, 0, 0.05);
+        }
+        .kahoot-bg-red { background-color: #ef4444; }
+        .kahoot-bg-blue { background-color: #3b82f6; }
+        .kahoot-bg-yellow { background-color: #f59e0b; }
+        .kahoot-bg-green { background-color: #10b981; }
+        .kahoot-hover-red:hover { background-color: #dc2626; }
+        .kahoot-hover-blue:hover { background-color: #2563eb; }
+        .kahoot-hover-yellow:hover { background-d97706; }
+        .kahoot-hover-green:hover { background-color: #059669; }
+        .pulsing {
+            animation: pulse-ring 1.5s cubic-bezier(0.4, 0, 0.6, 1) infinite;
+        }
+        @keyframes pulse-ring {
+            0% { box-shadow: 0 0 0 0 rgba(255, 255, 255, 0.7); }
+            70% { box-shadow: 0 0 0 10px rgba(255, 255, 255, 0); }
+            100% { box-shadow: 0 0 0 0 rgba(255, 255, 255, 0); }
+        }
+    </style>
+</head>
+<body class="min-h-screen flex items-center justify-center p-4">
+
+    <!-- Main Application Container -->
+    <div id="app" class="w-full max-w-4xl min-h-[80vh] kahoot-card rounded-xl p-6 sm:p-10 flex flex-col items-center justify-center">
+        <!-- Content will be rendered here by JavaScript -->
+        <div id="content" class="w-full h-full flex flex-col items-center justify-center">
+            <div class="text-center">
+                <div class="animate-spin rounded-full h-16 w-16 border-t-2 border-b-2 border-blue-500 mx-auto"></div>
+                <p class="mt-4 text-gray-600">Initializing services...</p>
+            </div>
+        </div>
+    </div>
+
+    <!-- Firebase SDK Imports (MUST be type="module") -->
+    <script type="module">
+        import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
+        import { getAuth, signInAnonymously, signInWithCustomToken, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
+        import { getFirestore, doc, getDoc, setDoc, onSnapshot, collection, query, addDoc } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+
+        // Global Firebase and App State Variables
+        let app;
+        let db;
+        let auth;
+        let userId = '';
+        let userName = '';
+        let appState = 'SETUP'; // SETUP, LOBBY_HOST, LOBBY_PLAYER, QUESTION_HOST, QUESTION_PLAYER, SCOREBOARD, END
+        let gamePin = '';
+        let gameDocRef = null;
+        let currentGameData = null;
+        let authReady = false;
+        let unsubscribeGame = null;
+
+        // --- CORE GAME DATA ---
+        const QUIZ_QUESTIONS = [
+            {
+                text: "When submitting quality Auror reports, what should be the minimum amount of evidence provided?",
+                options: ["None", "One", "Two", "Three"],
+                correctIndex: 3, // Three (Green button, index 3)
+                points: 1000,
+                timeLimit: 12
+            },
+            {
+                text: "Which of these is NOT a requirement for performing adjustments",
+                options: ["SMS integrity above 80%", "Returns are up to date", "No outstanding shopkeeper cages", "Online SLA 98%+"],
+                correctIndex: 3, // Online SLA 98%+ (Green button, index 3)
+                points: 1500,
+                timeLimit: 12
+            },
+            {
+                text: "When using merchandise for window displays in stores, what dept(s) are you to ONLY write stock off via Code 9?",
+                options: ["75 Family Technology", "56 Appliances", "17 Christmas Trim and Wrap", "Every Department"],
+                correctIndex: 1, // 56 Appliances (Blue button, index 1)
+                points: 800,
+                timeLimit: 15
+            },
+            {
+                text: "Who is responisible for adjusting empty packets?",
+                options: ["Department Managers", "Store Managers", "Shopkeepers", "Operations Manager"],
+                correctIndex: 0, // Department Managers (Red button, index 0)
+                points: 1200,
+                timeLimit: 12
+            },
+            {
+                text: "How often should you check the fitting room cubicles?",
+                options: ["Every hour", "Every 30 Minutes", "After every customer", "Every 2 Hours"],
+                correctIndex: 2, // After every customer (Yellow button, index 2)
+                points: 1100,
+                timeLimit: 12
+            },
+            {
+                text: "Where should the EAS label be located for non-lego products",
+                options: ["Front left corner", "Next to the barcode", "Front right corner", "Back left corner"],
+                correctIndex: 1, // Next to the barcode (Blue button, index 1)
+                points: 1300,
+                timeLimit: 12
+            },
+            {
+                text: "Which of the following changes is NOT coming to Everseen?",
+                options: ["Time between barcode scan and reason code", "Detection of coat hangers", "Flagging products not scanned in customer's hand", "Team member's name shown on dashboard"],
+                correctIndex: 3, // Team member's name shown on dashboard (Green button, index 3)
+                points: 900,
+                timeLimit: 15
+            },
+            {
+                text: "Which of the following is NOT a metric for Customer Greeter Performance?",
+                options: ["Auror Reporting", "Online PSR", "NPS", "Receipt Scanning"],
+                correctIndex: 1, // Online PSR (Blue button, index 1)
+                points: 1400,
+                timeLimit: 12
+            },
+            {
+                text: "Provided the team member is present, how much notice do you need to give to perform a locker inspection?",
+                options: ["1 Day", "1 Week", "2 Weeks", "No notice"],
+                correctIndex: 3, // No notice (Green button, index 3)
+                points: 1000,
+                timeLimit: 12
+            },
+            {
+                text: "Which of the following scenarios does NOT require a Store Use/ Check Seals?",
+                options: ["Team Member purchases a drink while on break", "Manager writes off storage containers for the office", "Team Member purchases a book at the end of their shift", "Manager walks into the store with a bottle of Coke"],
+                correctIndex: 2, // Team Member purchases a book at the end of their shift (Yellow button, index 2)
+                points: 1250,
+                timeLimit: 15
+            }
+        ];
+
+        // --- UTILITY FUNCTIONS ---
+
+        /**
+         * Generates a 6-digit random PIN for the game.
+         * @returns {string} The unique PIN.
+         */
+        function generatePin() {
+            return Math.floor(100000 + Math.random() * 900000).toString();
+        }
+
+        /**
+         * Calculates score based on time and max points.
+         * Faster answer = higher score.
+         * @param {number} timeTaken - Time in seconds to answer.
+         * @param {number} timeLimit - Max time limit in seconds.
+         * @param {number} maxPoints - Max points for the question.
+         * @returns {number} The calculated score.
+         */
+        function calculateScore(timeTaken, timeLimit, maxPoints) {
+            if (timeTaken >= timeLimit) return 0;
+            const scoreFactor = 1 - (timeTaken / timeLimit) * 0.5; // Faster answers get higher multiplier
+            return Math.floor(maxPoints * scoreFactor);
+        }
+
+        /**
+         * Displays a temporary error message in the setup screen.
+         * @param {string} message - The error message to display.
+         */
+        function displaySetupError(message) {
+            const errorMessageElement = document.getElementById('setup-error-message');
+            if (errorMessageElement) {
+                errorMessageElement.textContent = `❗ ${message}`;
+                errorMessageElement.classList.remove('hidden');
+                // Auto-hide after 5 seconds
+                setTimeout(() => {
+                    errorMessageElement.classList.add('hidden');
+                    errorMessageElement.textContent = '';
+                }, 5000);
+            } else {
+                console.error("Setup error element not found.");
+            }
+        }
+        
+        // --- FIREBASE AND INITIALIZATION ---
+
+        function getPublicCollectionRef(collectionName) {
+            const appId = typeof __app_id !== 'undefined' ? __app_id : 'default-app-id';
+            return collection(db, `artifacts/${appId}/public/data/${collectionName}`);
+        }
+
+        /**
+         * Initializes Firebase and authenticates the user.
+         */
+        async function initializeFirebase() {
+            try {
+                // import { setLogLevel } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+                // setLogLevel('debug');
+                
+                const firebaseConfig = JSON.parse(typeof __firebase_config !== 'undefined' ? __firebase_config : '{}');
+                app = initializeApp(firebaseConfig);
+                db = getFirestore(app);
+                auth = getAuth(app);
+
+                const initialAuthToken = typeof __initial_auth_token !== 'undefined' ? __initial_auth_token : null;
+
+                if (initialAuthToken) {
+                    await signInWithCustomToken(auth, initialAuthToken);
+                } else {
+                    await signInAnonymously(auth);
+                }
+
+                onAuthStateChanged(auth, (user) => {
+                    if (user) {
+                        userId = user.uid;
+                        // Load name from local storage
+                        userName = localStorage.getItem('quizUserName') || '';
+                        authReady = true;
+                        // Always render the setup screen, as there is no URL-based auto-join
+                        render();
+                    }
+                });
+            } catch (error) {
+                console.error("Error initializing Firebase:", error);
+                document.getElementById('content').innerHTML = `
+                    <p class="text-red-600 font-bold">Error connecting to Firebase. Check console for details.</p>
+                `;
+            }
+        }
+
+        /**
+         * Sets up the real-time listener for the active game document.
+         */
+        function subscribeToGame() {
+            if (unsubscribeGame) {
+                unsubscribeGame(); // Stop previous listener if any
+            }
+            if (gameDocRef) {
+                unsubscribeGame = onSnapshot(gameDocRef, (docSnap) => {
+                    if (docSnap.exists()) {
+                        currentGameData = docSnap.data();
+                        handleGameStateChange();
+                    } else {
+                        currentGameData = null;
+                        appState = 'SETUP';
+                        render();
+                        console.log("Game not found or has ended.");
+                    }
+                }, (error) => {
+                    console.error("Error listening to game document:", error);
+                });
+            }
+        }
+
+        /**
+         * Main handler when game data changes from Firestore.
+         */
+        function handleGameStateChange() {
+            if (!currentGameData) {
+                appState = 'SETUP';
+                render();
+                return;
+            }
+
+            const status = currentGameData.status;
+            const isHost = userId === currentGameData.hostId;
+
+            switch (status) {
+                case 'LOBBY':
+                    appState = isHost ? 'LOBBY_HOST' : 'LOBBY_PLAYER';
+                    break;
+                case 'QUESTION':
+                    appState = isHost ? 'QUESTION_HOST' : 'QUESTION_PLAYER';
+                    break;
+                case 'SCOREBOARD':
+                    appState = 'SCOREBOARD';
+                    break;
+                case 'END':
+                    appState = 'END';
+                    break;
+                default:
+                    appState = 'SETUP';
+            }
+            render();
+        }
+
+        // --- HOST ACTIONS ---
+
+        /**
+         * Creates a new game and becomes the host.
+         */
+        window.createGame = async () => {
+            const nameInput = document.getElementById('setup-name');
+            const newUserName = nameInput ? nameInput.value.trim() : userName;
+
+            if (!newUserName) {
+                displaySetupError('Please enter your name to host the quiz.');
+                nameInput?.focus();
+                return;
+            }
+
+            userName = newUserName;
+            localStorage.setItem('quizUserName', userName);
+
+            try {
+                const pin = generatePin();
+                gamePin = pin;
+                gameDocRef = doc(getPublicCollectionRef('kahootGames'), pin);
+
+                const gameData = {
+                    status: 'LOBBY',
+                    hostId: userId,
+                    currentQuestionIndex: -1,
+                    questions: QUIZ_QUESTIONS, // Uses the hardcoded list
+                    players: {
+                        [userId]: { name: userName, score: 0 }
+                    },
+                    currentAnswers: {}
+                };
+
+                await setDoc(gameDocRef, gameData);
+                console.log(`Host action successful: Game created with PIN: ${pin}`); 
+                subscribeToGame();
+            } catch (error) {
+                console.error("Error creating game:", error);
+                displaySetupError('Failed to create game. Check console for details.');
+            }
+        };
+
+        /**
+         * Host starts the game or moves to the next question.
+         */
+        window.nextQuestion = async () => {
+            if (!currentGameData || currentGameData.hostId !== userId) return;
+
+            try {
+                let nextIndex = currentGameData.currentQuestionIndex + 1;
+                let newStatus;
+                let updateData = {};
+
+                if (nextIndex < QUIZ_QUESTIONS.length) {
+                    // Move to the next question
+                    newStatus = 'QUESTION';
+                    updateData = {
+                        status: newStatus,
+                        currentQuestionIndex: nextIndex,
+                        questionStartTime: Date.now(),
+                        currentAnswers: {}
+                    };
+                } else {
+                    // End of quiz
+                    newStatus = 'END';
+                    updateData = { status: newStatus };
+                }
+
+                await setDoc(gameDocRef, updateData, { merge: true });
+            } catch (error) {
+                console.error("Error advancing question:", error);
+            }
+        };
+
+        /**
+         * Host moves from QUESTION phase to SCOREBOARD phase.
+         */
+        window.showScoreboard = async () => {
+            if (!currentGameData || currentGameData.hostId !== userId || currentGameData.status !== 'QUESTION') return;
+
+            const qIndex = currentGameData.currentQuestionIndex;
+            const currentQuestion = QUIZ_QUESTIONS[qIndex];
+            const correctIndex = currentQuestion.correctIndex;
+            const maxPoints = currentQuestion.points;
+            const timeLimit = currentQuestion.timeLimit;
+            const questionStartTime = currentGameData.questionStartTime;
+
+            // 1. Calculate and update player scores
+            const updatedPlayers = { ...currentGameData.players };
+            const currentAnswers = currentGameData.currentAnswers || {};
+
+            for (const pId in currentAnswers) {
+                const answer = currentAnswers[pId];
+
+                // Ensure the player exists in the game (should always be true)
+                if (updatedPlayers[pId]) {
+                    let scoreEarned = 0;
+                    if (answer.index === correctIndex) {
+                        const timeTaken = (answer.timestamp - questionStartTime) / 1000; // time in seconds
+                        scoreEarned = calculateScore(timeTaken, timeLimit, maxPoints);
+                    }
+                    // Update player score and last answer status
+                    updatedPlayers[pId].score = (updatedPlayers[pId].score || 0) + scoreEarned;
+                    updatedPlayers[pId].lastAnswerCorrect = (answer.index === correctIndex);
+                }
+            }
+
+            // 2. Update the game state
+            try {
+                await setDoc(gameDocRef, {
+                    status: 'SCOREBOARD',
+                    players: updatedPlayers
+                }, { merge: true });
+            } catch (error) {
+                console.error("Error showing scoreboard:", error);
+            }
+        };
+
+        /**
+         * Host ends the game and clears the document.
+         */
+        window.endGame = async () => {
+             if (currentGameData.hostId !== userId) return;
+             try {
+                // By setting status to DELETING first, we ensure all clients unsubscribe
+                await setDoc(gameDocRef, { status: 'DELETING' }, { merge: true });
+                unsubscribeGame();
+                gamePin = '';
+                currentGameData = null;
+                appState = 'SETUP';
+                window.location.reload(); 
+             } catch (error) {
+                console.error("Error ending game:", error);
+             }
+        };
+
+
+        // --- PLAYER ACTIONS ---
+
+        /**
+         * Player attempts to join a game using the PIN.
+         */
+        window.joinGame = async () => {
+            const inputPin = document.getElementById('join-pin')?.value.trim();
+            const nameInput = document.getElementById('setup-name');
+            const newUserName = nameInput ? nameInput.value.trim() : userName;
+
+            if (!newUserName) {
+                displaySetupError('Please enter your name to join the game.');
+                nameInput?.focus();
+                return;
+            }
+
+            userName = newUserName;
+            localStorage.setItem('quizUserName', userName);
+
+            if (!inputPin || inputPin.length !== 6) {
+                displaySetupError('Please enter a valid 6-digit Game PIN.');
+                document.getElementById('join-pin')?.focus();
+                return;
+            }
+
+            try {
+                gameDocRef = doc(getPublicCollectionRef('kahootGames'), inputPin);
+                const docSnap = await getDoc(gameDocRef);
+
+                if (!docSnap.exists()) {
+                    displaySetupError(`Invalid Game PIN: ${inputPin}.`);
+                    return;
+                }
+                
+                const gameData = docSnap.data();
+                if (gameData.status === 'DELETING' || gameData.status === 'END') {
+                    displaySetupError(`Game ${inputPin} has ended or is no longer available.`);
+                    return;
+                }
+
+                // Add player to the game's player list
+                if (!gameData.players || !gameData.players[userId]) {
+                     await setDoc(gameDocRef, {
+                         players: {
+                             [userId]: { name: userName, score: 0 }
+                         }
+                     }, { merge: true });
+                }
+
+                gamePin = inputPin;
+                subscribeToGame();
+
+            } catch (error) {
+                console.error("Error joining game:", error);
+                displaySetupError('Error joining game. Try again.');
+            }
+        };
+
+        /**
+         * Player submits their answer choice.
+         * @param {number} choiceIndex - The index of the chosen option (0-3).
+         */
+        window.submitAnswer = async (choiceIndex) => {
+            if (appState !== 'QUESTION_PLAYER' || !currentGameData || !gameDocRef) return;
+
+            const currentAnswers = currentGameData.currentAnswers || {};
+            if (currentAnswers[userId]) {
+                console.log("Answer already submitted.");
+                return; // Prevent double submission
+            }
+
+            try {
+                await setDoc(gameDocRef, {
+                    currentAnswers: {
+                        [userId]: {
+                            index: choiceIndex,
+                            timestamp: Date.now()
+                        }
+                    }
+                }, { merge: true });
+
+                // Update UI locally to show success/pending
+                render();
+
+            } catch (error) {
+                console.error("Error submitting answer:", error);
+            }
+        };
+
+        // --- RENDER FUNCTIONS (VIEW LOGIC) ---
+
+        /**
+         * Gets a sorted list of players by score.
+         */
+        function getLeaderboard() {
+            if (!currentGameData || !currentGameData.players) return [];
+            return Object.values(currentGameData.players)
+                .sort((a, b) => b.score - a.score);
+        }
+
+        /**
+         * Renders the initial setup/join screen.
+         */
+        function renderSetup() {
+            document.getElementById('content').innerHTML = `
+                <div class="max-w-md w-full text-center p-8 bg-white rounded-lg shadow-2xl">
+                    <h1 class="text-4xl font-black text-gray-800 mb-6 tracking-tight">SHRINK QUIZ</h1>
+
+                    <!-- Name Input -->
+                    <input id="setup-name" type="text" placeholder="Enter Your Name" value="${userName}" oninput="userName = this.value; localStorage.setItem('quizUserName', this.value);"
+                        class="w-full mb-4 p-3 border-2 border-gray-300 rounded-lg text-lg focus:ring-2 focus:ring-blue-500 transition duration-150">
+
+                    <!-- Error Message Placeholder -->
+                    <p id="setup-error-message" class="hidden text-red-500 font-bold mb-4 bg-red-100 p-2 rounded-lg transition duration-300">
+                        <!-- Filled by JS -->
+                    </p>
+
+                    <!-- Join Game (Manual) -->
+                    <div class="mb-6 p-4 border border-gray-200 rounded-xl bg-gray-50">
+                        <input id="join-pin" type="text" placeholder="Enter Game PIN" maxlength="6"
+                            class="w-full mb-3 p-3 border-2 border-gray-300 rounded-lg text-xl font-bold text-center tracking-wider">
+                        <button onclick="joinGame()" id="join-game-btn" class="w-full py-3 px-6 bg-blue-600 text-white font-bold rounded-lg text-lg hover:bg-blue-700 transition duration-300 shadow-md">
+                            Join Game
+                        </button>
+                    </div>
+
+                    <!-- Host Game -->
+                    <button onclick="createGame()" id="host-game-btn" class="w-full py-3 px-6 bg-yellow-500 text-gray-900 font-bold rounded-lg text-lg hover:bg-yellow-600 transition duration-300 shadow-md">
+                        Host New Quiz
+                    </button>
+                </div>
+            `;
+        }
+
+        /**
+         * Renders the Host Lobby view (waiting for players), focused on the PIN.
+         */
+        function renderHostLobby() {
+            const players = getLeaderboard();
+
+            document.getElementById('content').innerHTML = `
+                <div class="w-full h-full flex flex-col items-center p-4 text-center">
+                    
+                    <h1 class="text-5xl font-black text-gray-800 mb-8 tracking-tight">Game Lobby</h1>
+                    
+                    <!-- PIN DISPLAY AREA -->
+                    <div class="flex flex-col items-center p-8 bg-indigo-600 rounded-2xl shadow-2xl mb-10 w-full max-w-sm">
+                        <p class="text-white text-3xl font-bold mb-3">Game PIN</p>
+                        <div class="p-4 bg-white rounded-lg shadow-inner w-full">
+                            <span class="text-7xl font-extrabold text-gray-900 tracking-widest">${gamePin}</span>
+                        </div>
+                    </div>
+                    
+                    <p class="text-xl font-black text-gray-800 mb-2">Waiting for players...</p>
+                    <p class="text-md text-gray-500 mb-8 font-medium">Player count: ${players.length}</p>
+
+
+                    <div class="w-full max-w-lg bg-gray-100 p-6 rounded-xl shadow-inner mb-8">
+                        <h2 class="text-2xl font-bold text-gray-700 mb-4">Players Joined</h2>
+                        <div id="player-list" class="space-y-2 max-h-60 overflow-y-auto">
+                            ${players.map(p => `
+                                <div class="p-3 bg-white rounded-lg flex justify-between items-center shadow-sm">
+                                    <span class="font-medium text-gray-800">${p.name}</span>
+                                    ${p.name === userName ? '<span class="text-xs text-blue-500"> (Host)</span>' : ''}
+                                </div>
+                            `).join('')}
+                        </div>
+                    </div>
+
+                    <button onclick="nextQuestion()"
+                        ${players.length < 1 ? 'disabled' : ''}
+                        class="w-full max-w-lg py-4 text-2xl font-black text-white rounded-lg transition duration-300
+                        ${players.length < 1 ? 'bg-gray-400 cursor-not-allowed' : 'bg-green-600 hover:bg-green-700 shadow-xl'}"
+                    >
+                        Start Quiz (${QUIZ_QUESTIONS.length} Questions)
+                    </button>
+                    <button onclick="endGame()" class="mt-4 text-sm text-red-500 hover:underline">Cancel Game</button>
+                </div>
+            `;
+        }
+
+        /**
+         * Renders the Player Lobby view (waiting for host to start).
+         */
+        function renderPlayerLobby() {
+            const players = getLeaderboard();
+            document.getElementById('content').innerHTML = `
+                <div class="w-full h-full flex flex-col items-center p-4 text-center">
+                    <h1 class="text-6xl font-black text-gray-800 mb-4 tracking-wider">READY TO SHRINK!</h1>
+                    <p class="text-3xl text-green-600 font-bold mb-10">You're in! 🎉</p>
+                    <div class="w-16 h-16 bg-blue-500 rounded-full flex items-center justify-center pulsing">
+                        <svg class="w-8 h-8 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z"></path></svg>
+                    </div>
+                    <p class="text-xl text-gray-600 mt-4 mb-8">Waiting for the host to start the game...</p>
+
+                    <div class="text-lg text-gray-700 font-medium">${players.length} Players Ready</div>
+                </div>
+            `;
+        }
+
+        /**
+         * Renders the Host Question view (question displayed, answers coming in).
+         */
+        function renderHostQuestion() {
+            const qIndex = currentGameData.currentQuestionIndex;
+            const question = QUIZ_QUESTIONS[qIndex];
+            const currentAnswers = currentGameData.currentAnswers || {};
+            const answeredCount = Object.keys(currentAnswers).length;
+            const totalPlayers = Object.keys(currentGameData.players || {}).length;
+
+            // Timer logic (client-side prediction)
+            const timeElapsed = Math.floor((Date.now() - currentGameData.questionStartTime) / 1000);
+            const timeLeft = Math.max(0, question.timeLimit - timeElapsed);
+
+            // Re-render quickly for timer update
+            setTimeout(() => {
+                if (appState === 'QUESTION_HOST' && timeLeft > 0) {
+                    render();
+                } else if (appState === 'QUESTION_HOST' && timeLeft === 0) {
+                    window.showScoreboard();
+                }
+            }, 1000);
+
+            const progressBarWidth = (timeLeft / question.timeLimit) * 100;
+
+            document.getElementById('content').innerHTML = `
+                <div class="w-full h-full flex flex-col p-4">
+                    <!-- Timer and Answers Submitted -->
+                    <div class="flex justify-between items-center mb-6">
+                        <span class="text-2xl font-bold text-gray-700">Q ${qIndex + 1} of ${QUIZ_QUESTIONS.length}</span>
+                        <div class="text-3xl font-black text-red-600">${timeLeft}s</div>
+                        <span class="text-2xl font-bold text-gray-700">${answeredCount}/${totalPlayers} Answered</span>
+                    </div>
+
+                    <!-- Question Bar -->
+                    <div class="w-full h-2 bg-gray-200 rounded-full mb-8 overflow-hidden">
+                        <div style="width: ${progressBarWidth}%" class="h-full bg-red-500 transition-all duration-1000"></div>
+                    </div>
+
+                    <!-- Question Text -->
+                    <div class="flex-grow flex items-center justify-center mb-8">
+                        <h2 class="text-5xl font-extrabold text-center text-gray-900 leading-tight p-4 bg-gray-50 rounded-lg shadow-inner w-full">
+                            ${question.text}
+                        </h2>
+                    </div>
+
+                    <!-- Options (Host View) -->
+                    <div class="grid grid-cols-2 gap-4">
+                        ${question.options.map((opt, i) => `
+                            <div class="p-4 rounded-lg text-white font-bold text-xl flex items-center justify-center shadow-lg
+                                ${i === 0 ? 'bg-red-500' : i === 1 ? 'bg-blue-500' : i === 2 ? 'bg-yellow-500' : 'bg-green-500'}">
+                                <span>${opt}</span>
+                                <span class="ml-auto text-3xl font-black">${Object.values(currentAnswers).filter(a => a.index === i).length}</span>
+                            </div>
+                        `).join('')}
+                    </div>
+
+                    <button onclick="showScoreboard()" class="mt-8 w-full py-3 bg-indigo-600 text-white font-bold text-xl rounded-lg hover:bg-indigo-700 transition duration-300 shadow-md">
+                        Stop Submissions & Show Results
+                    </button>
+                </div>
+            `;
+        }
+
+        /**
+         * Renders the Player Question view (answer buttons displayed).
+         */
+        function renderPlayerQuestion() {
+            const qIndex = currentGameData.currentQuestionIndex;
+            const question = QUIZ_QUESTIONS[qIndex];
+            const currentAnswers = currentGameData.currentAnswers || {};
+            const hasAnswered = !!currentAnswers[userId];
+            const answerSubmitted = currentAnswers[userId];
+
+            // Timer logic (client-side prediction)
+            const timeElapsed = Math.floor((Date.now() - currentGameData.questionStartTime) / 1000);
+            const timeLeft = Math.max(0, question.timeLimit - timeElapsed);
+
+             // Re-render quickly for timer update
+            setTimeout(() => {
+                if (appState === 'QUESTION_PLAYER' && timeLeft > 0) {
+                    render();
+                }
+            }, 1000);
+
+            const progressBarWidth = (timeLeft / question.timeLimit) * 100;
+
+            document.getElementById('content').innerHTML = `
+                <div class="w-full h-full flex flex-col p-4 text-center">
+                    <h2 class="text-xl font-bold text-gray-700 mb-4">Q ${qIndex + 1} / ${QUIZ_QUESTIONS.length}</h2>
+                    <div class="w-full h-2 bg-gray-200 rounded-full mb-4 overflow-hidden">
+                        <div style="width: ${progressBarWidth}%" class="h-full bg-red-500 transition-all duration-1000"></div>
+                    </div>
+
+                    <div class="flex-grow flex items-center justify-center mb-6">
+                        <h2 class="text-4xl font-extrabold text-center text-gray-900 leading-snug">
+                            ${hasAnswered ? 'Answer Submitted!' : 'Choose your shape!'}
+                        </h2>
+                    </div>
+
+                    <!-- Answer Options -->
+                    <div class="grid grid-cols-2 gap-4 flex-shrink-0">
+                        ${question.options.map((opt, i) => {
+                            const colorClass = i === 0 ? 'kahoot-bg-red kahoot-hover-red' : i === 1 ? 'kahoot-bg-blue kahoot-hover-blue' : i === 2 ? 'kahoot-bg-yellow kahoot-hover-yellow' : 'kahoot-bg-green kahoot-hover-green';
+                            const disabledClass = hasAnswered ? 'opacity-50 cursor-not-allowed' : '';
+                            const selectedClass = hasAnswered && answerSubmitted.index === i ? 'border-4 border-white ring-4 ring-black ring-offset-2' : '';
+
+                            return `
+                                <button onclick="submitAnswer(${i})" ${hasAnswered ? 'disabled' : ''}
+                                    class="py-8 rounded-lg text-white font-black text-2xl uppercase transition duration-150 transform hover:scale-[1.02] active:scale-[0.98] shadow-xl
+                                    ${colorClass} ${disabledClass} ${selectedClass}">
+                                    ${i === 0 ? '▲' : i === 1 ? '◆' : i === 2 ? '●' : '■'}
+                                </button>
+                            `;
+                        }).join('')}
+                    </div>
+                    <p class="mt-4 text-gray-500 text-sm">Waiting for the host...</p>
+                </div>
+            `;
+        }
+
+        /**
+         * Renders the Scoreboard view after a question.
+         */
+        function renderScoreboard() {
+            const qIndex = currentGameData.currentQuestionIndex;
+            const question = QUIZ_QUESTIONS[qIndex];
+            const isHost = userId === currentGameData.hostId;
+            const leaderboard = getLeaderboard();
+            const correctAnswer = question.options[question.correctIndex];
+            const answerClass = ['kahoot-bg-red', 'kahoot-bg-blue', 'kahoot-bg-yellow', 'kahoot-bg-green'][question.correctIndex];
+
+            document.getElementById('content').innerHTML = `
+                <div class="w-full h-full flex flex-col p-4">
+                    <h1 class="text-4xl font-black text-center text-gray-800 mb-4">Round Results: Q${qIndex + 1}</h1>
+
+                    <!-- Correct Answer Display -->
+                    <div class="p-4 rounded-xl shadow-inner mb-6 text-center ${answerClass} text-white">
+                        <p class="text-sm font-medium">The correct answer was:</p>
+                        <p class="text-3xl font-extrabold">${correctAnswer}</p>
+                    </div>
+
+                    <!-- Leaderboard -->
+                    <h2 class="text-2xl font-bold text-gray-700 mb-3 mt-4 text-center">Live Leaderboard</h2>
+                    <div class="w-full max-w-lg mx-auto space-y-2 mb-8 max-h-96 overflow-y-auto">
+                        ${leaderboard.map((player, index) => `
+                            <div class="p-3 bg-white rounded-lg flex justify-between items-center shadow-md border-l-4
+                                ${index === 0 ? 'border-yellow-400' : 'border-gray-200'}">
+                                <span class="font-black text-xl w-8 text-center text-gray-600">${index + 1}</span>
+                                <span class="flex-grow font-medium text-lg ml-2 ${player.name === userName ? 'text-blue-600 font-extrabold' : 'text-gray-800'}">${player.name}</span>
+                                <div class="text-right">
+                                    <span class="text-2xl font-black text-green-600">${player.score}</span>
+                                    ${player.name === userName && currentGameData.players[userId] && currentGameData.players[userId].lastAnswerCorrect !== undefined ?
+                                        `<span class="text-xs ml-2 py-1 px-2 rounded-full ${currentGameData.players[userId].lastAnswerCorrect ? 'bg-green-100 text-green-600' : 'bg-red-100 text-red-600'}">
+                                            ${currentGameData.players[userId].lastAnswerCorrect ? 'CORRECT' : 'WRONG'}
+                                        </span>` : ''}
+                                </div>
+                            </div>
+                        `).join('')}
+                    </div>
+
+                    <!-- Host Action -->
+                    ${isHost ? `
+                        <button onclick="nextQuestion()" class="mt-4 w-full py-4 bg-green-600 text-white font-black text-2xl rounded-lg hover:bg-green-700 transition duration-300 shadow-xl">
+                            ${qIndex < QUIZ_QUESTIONS.length - 1 ? 'Next Question' : 'View Final Results'}
+                        </button>
+                    ` : '<p class="text-center text-gray-500 font-medium">Waiting for the host...</p>'}
+                </div>
+            `;
+        }
+
+        /**
+         * Renders the Final Results view.
+         */
+        function renderEndGame() {
+            const leaderboard = getLeaderboard();
+            const winner = leaderboard[0];
+            const isHost = userId === currentGameData.hostId;
+
+            document.getElementById('content').innerHTML = `
+                <div class="w-full h-full flex flex-col p-4 text-center">
+                    <h1 class="text-6xl font-black text-yellow-500 mb-4 tracking-wider">GAME OVER!</h1>
+                    <p class="text-2xl text-gray-600 mb-10">Final Scores are in!</p>
+
+                    <!-- Winner Highlight -->
+                    <div class="bg-yellow-100 border-4 border-yellow-500 p-6 rounded-xl shadow-2xl mb-10">
+                        <p class="text-4xl font-extrabold text-gray-800">🥇 ${winner ? winner.name : 'No Players'} 🥇</p>
+                        <p class="text-2xl font-bold text-gray-600 mt-2">${winner ? winner.score : 0} Points</p>
+                    </div>
+
+                    <!-- Final Leaderboard -->
+                    <h2 class="text-2xl font-bold text-gray-700 mb-3 mt-4 text-center">Final Leaderboard</h2>
+                    <div class="w-full max-w-lg mx-auto space-y-2 mb-8 max-h-96 overflow-y-auto">
+                        ${leaderboard.map((player, index) => `
+                            <div class="p-3 bg-white rounded-lg flex justify-between items-center shadow-md border-l-4
+                                ${index === 0 ? 'border-yellow-400' : index === 1 ? 'border-gray-400' : index === 2 ? 'border-amber-700' : 'border-gray-200'}">
+                                <span class="font-black text-xl w-8 text-center text-gray-600">${index + 1}</span>
+                                <span class="flex-grow font-medium text-lg ml-2 ${player.name === userName ? 'text-blue-600 font-extrabold' : 'text-gray-800'}">${player.name}</span>
+                                <span class="text-2xl font-black text-green-600">${player.score}</span>
+                            </div>
+                        `).join('')}
+                    </div>
+
+                    <!-- Host Action -->
+                    ${isHost ? `
+                        <button onclick="endGame()" class="mt-6 py-3 px-6 bg-red-600 text-white font-bold rounded-lg hover:bg-red-700 transition duration-300 shadow-md">
+                            Close Game Session
+                        </button>
+                    ` : `
+                        <button onclick="window.location.reload()" class="mt-6 py-3 px-6 bg-blue-600 text-white font-bold rounded-lg hover:bg-blue-700 transition duration-300 shadow-md">
+                            Go Back to Main Menu
+                        </button>
+                    `}
+                </div>
+            `;
+        }
+
+        /**
+         * Main render loop based on appState.
+         */
+        function render() {
+            if (!authReady) return; // Wait for Firebase Auth
+
+            switch (appState) {
+                case 'SETUP':
+                    renderSetup();
+                    break;
+                case 'LOBBY_HOST':
+                    renderHostLobby();
+                    break;
+                case 'LOBBY_PLAYER':
+                    renderPlayerLobby();
+                    break;
+                case 'QUESTION_HOST':
+                    renderHostQuestion();
+                    break;
+                case 'QUESTION_PLAYER':
+                    renderPlayerQuestion();
+                    break;
+                case 'SCOREBOARD':
+                    renderScoreboard();
+                    break;
+                case 'END':
+                    renderEndGame();
+                    break;
+                default:
+                    renderSetup();
+            }
+        }
+
+        // Initialize on window load
+        window.onload = initializeFirebase;
+    </script>
+</body>
+</html>
